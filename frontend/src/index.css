@@ -1,5 +1,16 @@
 @import 'tailwindcss';
 
+@theme {
+  /* Reveal after 6 s: used for "still working" hints on slow requests. */
+  --animate-appear-late: appear 300ms ease-out 6s forwards;
+
+  @keyframes appear {
+    to {
+      opacity: 1;
+    }
+  }
+}
+
 html,
 body,
 #root {
