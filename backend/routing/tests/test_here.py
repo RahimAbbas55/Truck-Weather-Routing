@@ -1,7 +1,8 @@
 import pytest
 import flexpolyline
-from datetime import datetime, timezone
 from routing.services import here
+from django.core.cache import cache
+from datetime import datetime, timezone
 from routing.services.geo import haversine_mi
 from routing.services.here import (
     HereError,
@@ -15,6 +16,10 @@ from routing.services.here import (
 DENVER = Place("Denver, CO", 39.7392, -104.9903)
 CHICAGO = Place("Chicago, IL", 41.8781, -87.6298)
 DEPARTURE = datetime(2026, 12, 5, 14, 0, tzinfo=timezone.utc)
+
+@pytest.fixture(autouse=True)
+def clear_cache():
+    cache.clear()  # fetch_routes caches results; keep tests independent
 
 def make_section(points, spans, length_m, duration_s):
     return {
@@ -107,3 +112,16 @@ def test_parse_route_names_main_highways_by_distance():
     section = make_section([(40, -100), (40, -99.5), (40, -99), (40, -98.9)], spans, 121000, 3660)
     assert parse_route({"sections": [section]}).via_roads == ("I-80", "I-76")
 
+def test_fetch_routes_caches_by_trip_and_departure_hour(monkeypatch):
+    calls = []
+
+    def fake_request(origin, destination, departure, weight_lb, alternatives=0, via=None):
+        calls.append(via)
+        return [straight_route(40.0), straight_route(41.0), straight_route(42.0)]
+
+    monkeypatch.setattr(here, "_request_routes", fake_request)
+    fetch_routes(DENVER, CHICAGO, DEPARTURE, 30000)
+    fetch_routes(DENVER, CHICAGO, DEPARTURE.replace(minute=40), 30000)  # same hour -> cached
+    assert len(calls) == 1
+    fetch_routes(DENVER, CHICAGO, DEPARTURE, 45000)  # different load -> new request
+    assert len(calls) == 2
