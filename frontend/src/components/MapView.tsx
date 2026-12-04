@@ -139,7 +139,8 @@ export function MapView({
           />
         </div>
       ) : (
-        <div className="pointer-events-none absolute inset-x-0 top-4 flex justify-center">
+        // Bottom centre, where the slider appears later: clear of the legend at any width.
+        <div className="pointer-events-none absolute inset-x-0 bottom-8 flex justify-center px-3">
           <p className="rounded-full border border-slate-700 bg-slate-950/85 px-4 py-1.5 text-xs text-slate-300 backdrop-blur">
             Enter a trip to see routes and weather risk
           </p>
