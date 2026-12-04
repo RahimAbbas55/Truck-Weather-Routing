@@ -1,9 +1,8 @@
 import { lazy, Suspense, useState } from 'react'
 
+import { RouteList } from './components/RouteList'
 import { TripForm } from './components/TripForm'
 import { usePlan } from './hooks/usePlan'
-import { formatClock, formatDuration, formatMiles } from './lib/format'
-import { RISK_COLORS, RISK_LABELS } from './lib/risk'
 import type { PlanRequest } from './types'
 
 // MapLibre + deck.gl are most of the bundle: load them in their own chunk so the form is
@@ -53,39 +52,12 @@ export default function App() {
             </div>
           )}
 
-          {/* Temporary result list: replaced by route cards in the next step. */}
           {plan && (
-            <ul className="space-y-2 text-sm">
-              {plan.routes.map((route) => (
-                <li key={route.id}>
-                  <button
-                    type="button"
-                    onClick={() => setChosenRouteId(route.id)}
-                    aria-pressed={route.id === selectedRouteId}
-                    className={`w-full rounded-lg border p-3 text-left ${
-                      route.id === selectedRouteId
-                        ? 'border-sky-500 bg-sky-500/10'
-                        : 'border-slate-800 bg-slate-900 hover:border-slate-600'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-medium">
-                        Route {route.id}
-                        {route.id === plan.recommended_route_id && ' · Recommended'}
-                      </span>
-                      <span style={{ color: RISK_COLORS[route.max_risk] }}>
-                        {RISK_LABELS[route.max_risk]}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-slate-400">
-                      {route.via.join(' · ')} — {formatMiles(route.distance_mi)},{' '}
-                      {formatDuration(route.duration_s)}, arrives {formatClock(route.arrival)}
-                    </p>
-                  </button>
-                </li>
-              ))}
-              <li className="text-xs text-slate-400">{plan.recommendation_reason}</li>
-            </ul>
+            <RouteList
+              plan={plan}
+              selectedRouteId={selectedRouteId}
+              onSelectRoute={setChosenRouteId}
+            />
           )}
         </div>
       </aside>
