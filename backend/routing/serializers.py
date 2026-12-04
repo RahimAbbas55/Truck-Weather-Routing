@@ -10,6 +10,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from .services.geo import LatLng, haversine_mi
+from .services.heatmap import Heatmap
 from .services.here import Place
 from .services.planner import CheckpointResult, RouteResult, TripPlan, TripRequest
 from .services.risk import RiskLevel
@@ -17,13 +18,24 @@ from .services.risk import RiskLevel
 MAX_DEPARTURE_AHEAD = timedelta(days=7)
 DEPARTURE_GRACE = timedelta(hours=1)  # allow "now" even if the form sat open a while
 MAX_WEIGHT_LB = 150_000  # well above the 80,000 lb US federal limit, to allow permitted loads
+MAX_HEATMAP_ROUTES = 3
+MAX_ROUTE_POINTS = 5_000  # plan geometry is simplified to a few hundred points per route
 
+# Shared by the plan and heatmap requests: forecasts only exist for the near future.
+def validate_departure_window(value):
+    now = timezone.now()
+    if value < now - DEPARTURE_GRACE:
+        raise serializers.ValidationError("Departure time is in the past.")
+    if value > now + MAX_DEPARTURE_AHEAD:
+        raise serializers.ValidationError(
+            "Departure must be within the next 7 days (forecast range)."
+        )
+    return value
 
 class PlaceSerializer(serializers.Serializer):
     label = serializers.CharField(max_length=300)
     lat = serializers.FloatField(min_value=-90, max_value=90)
     lng = serializers.FloatField(min_value=-180, max_value=180)
-
 
 class PlanRequestSerializer(serializers.Serializer):
     origin = PlaceSerializer()
@@ -33,14 +45,7 @@ class PlanRequestSerializer(serializers.Serializer):
     interval_mi = serializers.ChoiceField(choices=[10, 25, 50])
 
     def validate_departure(self, value):
-        now = timezone.now()
-        if value < now - DEPARTURE_GRACE:
-            raise serializers.ValidationError("Departure time is in the past.")
-        if value > now + MAX_DEPARTURE_AHEAD:
-            raise serializers.ValidationError(
-                "Departure must be within the next 7 days (forecast range)."
-            )
-        return value
+        return validate_departure_window(value)
 
     def validate(self, data):
         origin, destination = data["origin"], data["destination"]
@@ -61,6 +66,33 @@ class PlanRequestSerializer(serializers.Serializer):
             interval_mi=int(data["interval_mi"]),
         )
 
+# Route lines as [lng, lat] pairs (the plan response's `geometry`).
+class HeatmapRequestSerializer(serializers.Serializer):
+    departure = serializers.DateTimeField()
+    weight_lb = serializers.FloatField(min_value=1, max_value=MAX_WEIGHT_LB)
+    routes = serializers.ListField(
+        child=serializers.ListField(
+            child=serializers.ListField(child=serializers.FloatField(), min_length=2, max_length=2),
+            min_length=2,
+            max_length=MAX_ROUTE_POINTS,
+        ),
+        min_length=1,
+        max_length=MAX_HEATMAP_ROUTES,
+    )
+
+    def validate_departure(self, value):
+        return validate_departure_window(value)
+
+    def validate_routes(self, routes):
+        for route in routes:
+            for lng, lat in route:
+                if not (-180 <= lng <= 180 and -90 <= lat <= 90):
+                    raise serializers.ValidationError("Coordinates must be [lng, lat] pairs.")
+        return routes
+
+    # Routes converted to the (lat, lng) tuples the services use.
+    def routes_latlng(self) -> list[list[LatLng]]:
+        return [[(lat, lng) for lng, lat in route] for route in self.validated_data["routes"]]
 
 def first_error(errors) -> str:
     """The first human-readable message from a (possibly nested) DRF error structure."""
@@ -72,11 +104,9 @@ def first_error(errors) -> str:
         return first_error(errors[0])
     return str(errors)
 
-
 # --- Response shaping ---
 def _lnglat(point: LatLng) -> list[float]:
     return [round(point[1], 5), round(point[0], 5)]
-
 
 def _checkpoint(result: CheckpointResult) -> dict:
     sample, reading, assessment = result.sample, result.reading, result.assessment
@@ -96,7 +126,6 @@ def _checkpoint(result: CheckpointResult) -> dict:
         "load_adjusted": assessment.load_adjusted,
     }
 
-
 def _route(result: RouteResult) -> dict:
     summary = result.summary
     return {
@@ -115,11 +144,22 @@ def _route(result: RouteResult) -> dict:
         "is_generated": result.route.generated,
     }
 
-
 def serialize_plan(plan: TripPlan) -> dict:
     return {
         "routes": [_route(route) for route in plan.routes],
         "recommended_route_id": plan.recommended_route_id,
         "recommendation_reason": plan.recommendation_reason,
         "warnings": plan.warnings,
+    }
+
+def serialize_heatmap(heatmap: Heatmap) -> dict:
+    return {
+        "start_hour": heatmap.start.isoformat(),
+        "hours": len(heatmap.risk),
+        "cell_degrees": heatmap.cell_degrees,
+        "cells": [_lnglat(cell) for cell in heatmap.cells],
+        "risk": heatmap.risk,
+        "wind_mph": heatmap.wind_mph,
+        "rain_in_hr": heatmap.rain_in_hr,
+        "snow_in_hr": heatmap.snow_in_hr,
     }
