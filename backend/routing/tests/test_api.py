@@ -28,10 +28,10 @@ def fake_providers(monkeypatch):
     route = ProviderRoute(points, [(0, 0.0), (40, 7200.0)], 105.0, 7200.0, via_roads=("I-80",))
     monkeypatch.setattr(here, "fetch_routes", lambda *args: [route])
 
-    def fake_forecasts(points, start):
+    def fake_forecasts(points, start, max_locations=weather.MAX_LOCATIONS):
         calm = (0.0,) * HOURS
         series = HourlySeries(start, (30.0,) * HOURS, (40.0,) * HOURS, calm, calm)
-        return {weather.snap(p): series for p in points}
+        return weather.Forecasts(0.1, {weather.snap(p): series for p in points})
 
     monkeypatch.setattr(weather, "fetch_forecasts", fake_forecasts)
 

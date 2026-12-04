@@ -30,8 +30,9 @@ def fake_providers(monkeypatch):
     routes = [straight_route(40.0, hours=2), straight_route(41.0, hours=3)]
     monkeypatch.setattr(here, "fetch_routes", lambda *args: routes)
 
-    def fake_forecasts(points, start):
-        return {weather.snap(p): constant_series(50 if p[0] < 40.5 else 5) for p in points}
+    def fake_forecasts(points, start, max_locations=weather.MAX_LOCATIONS):
+        series = {weather.snap(p): constant_series(50 if p[0] < 40.5 else 5) for p in points}
+        return weather.Forecasts(0.1, series)
 
     monkeypatch.setattr(weather, "fetch_forecasts", fake_forecasts)
     return routes
@@ -77,7 +78,9 @@ def test_warns_when_every_route_is_no_travel(monkeypatch, fake_providers):
     monkeypatch.setattr(
         weather,
         "fetch_forecasts",
-        lambda points, start: {weather.snap(p): constant_series(60) for p in points},
+        lambda points, start, max_locations=0: weather.Forecasts(
+            0.1, {weather.snap(p): constant_series(60) for p in points}
+        ),
     )
     plan = plan_trip(request())
     assert any("No Travel" in w for w in plan.warnings)
