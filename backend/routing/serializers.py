@@ -21,6 +21,7 @@ MAX_WEIGHT_LB = 150_000  # well above the 80,000 lb US federal limit, to allow p
 MAX_HEATMAP_ROUTES = 3
 MAX_ROUTE_POINTS = 5_000  # plan geometry is simplified to a few hundred points per route
 
+
 # Shared by the plan and heatmap requests: forecasts only exist for the near future.
 def validate_departure_window(value):
     now = timezone.now()
@@ -32,10 +33,12 @@ def validate_departure_window(value):
         )
     return value
 
+
 class PlaceSerializer(serializers.Serializer):
     label = serializers.CharField(max_length=300)
     lat = serializers.FloatField(min_value=-90, max_value=90)
     lng = serializers.FloatField(min_value=-180, max_value=180)
+
 
 class PlanRequestSerializer(serializers.Serializer):
     origin = PlaceSerializer()
@@ -66,6 +69,7 @@ class PlanRequestSerializer(serializers.Serializer):
             interval_mi=int(data["interval_mi"]),
         )
 
+
 # Route lines as [lng, lat] pairs (the plan response's `geometry`).
 class HeatmapRequestSerializer(serializers.Serializer):
     departure = serializers.DateTimeField()
@@ -94,6 +98,7 @@ class HeatmapRequestSerializer(serializers.Serializer):
     def routes_latlng(self) -> list[list[LatLng]]:
         return [[(lat, lng) for lng, lat in route] for route in self.validated_data["routes"]]
 
+
 def first_error(errors) -> str:
     """The first human-readable message from a (possibly nested) DRF error structure."""
     if isinstance(errors, dict):
@@ -104,9 +109,11 @@ def first_error(errors) -> str:
         return first_error(errors[0])
     return str(errors)
 
+
 # --- Response shaping ---
 def _lnglat(point: LatLng) -> list[float]:
     return [round(point[1], 5), round(point[0], 5)]
+
 
 def _checkpoint(result: CheckpointResult) -> dict:
     sample, reading, assessment = result.sample, result.reading, result.assessment
@@ -126,6 +133,7 @@ def _checkpoint(result: CheckpointResult) -> dict:
         "load_adjusted": assessment.load_adjusted,
     }
 
+
 def _route(result: RouteResult) -> dict:
     summary = result.summary
     return {
@@ -144,6 +152,7 @@ def _route(result: RouteResult) -> dict:
         "is_generated": result.route.generated,
     }
 
+
 def serialize_plan(plan: TripPlan) -> dict:
     return {
         "routes": [_route(route) for route in plan.routes],
@@ -151,6 +160,7 @@ def serialize_plan(plan: TripPlan) -> dict:
         "recommendation_reason": plan.recommendation_reason,
         "warnings": plan.warnings,
     }
+
 
 def serialize_heatmap(heatmap: Heatmap) -> dict:
     return {

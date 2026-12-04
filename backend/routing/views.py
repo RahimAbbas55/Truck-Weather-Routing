@@ -70,7 +70,8 @@ class PlanView(APIView):
 
         logger.info("Planned trip in %.2fs", time.perf_counter() - started)
         return Response(serialize_plan(plan))
-    
+
+
 class HeatmapView(APIView):
     """POST /api/heatmap -> corridor risk grid for every hour 0-48 after departure."""
 

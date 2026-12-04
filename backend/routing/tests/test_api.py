@@ -67,6 +67,7 @@ def test_plan_returns_contract_shape(client, fake_providers):
     assert checkpoint["drivers"] == ["wind"]
     assert set(checkpoint["weather"]) == {"wind_mph", "gust_mph", "rain_in_hr", "snow_in_hr"}
 
+
 @pytest.mark.parametrize(
     "overrides, message",
     [
@@ -77,11 +78,11 @@ def test_plan_returns_contract_shape(client, fake_providers):
         ({"destination": {"label": "Same", "lat": 40.0, "lng": -100.0}}, "different"),
     ],
 )
-
 def test_plan_validation_errors(client, overrides, message):
     response = client.post("/api/plan", payload(**overrides), format="json")
     assert response.status_code == 400
     assert message in response.json()["detail"]
+
 
 def test_plan_reports_provider_failures_as_502(client, monkeypatch):
     def failing(*args):
@@ -92,9 +93,11 @@ def test_plan_reports_provider_failures_as_502(client, monkeypatch):
     assert response.status_code == 502
     assert response.json()["detail"] == "No truck route found between these locations."
 
+
 def test_autosuggest_ignores_short_queries(client, monkeypatch):
     monkeypatch.setattr(here, "autosuggest", lambda q: pytest.fail("should not call HERE"))
     assert client.get("/api/autosuggest?q=d").json() == {"results": []}
+
 
 def test_autosuggest_returns_and_caches_places(client, monkeypatch):
     calls = []
@@ -113,6 +116,7 @@ def test_autosuggest_returns_and_caches_places(client, monkeypatch):
     )
     assert calls == ["Denver"]
 
+
 def heatmap_payload(**overrides):
     body = {
         "departure": (timezone.now() + timedelta(hours=2)).isoformat(),
@@ -121,6 +125,7 @@ def heatmap_payload(**overrides):
     }
     body.update(overrides)
     return body
+
 
 def test_heatmap_returns_contract_shape(client, fake_providers):
     response = client.post("/api/heatmap", heatmap_payload(), format="json")
@@ -135,6 +140,7 @@ def test_heatmap_returns_contract_shape(client, fake_providers):
         assert all(len(row) == len(cells) for row in body[key])
     assert body["risk"][0][0] == 1  # 30 mph wind -> Moderate
 
+
 @pytest.mark.parametrize(
     "overrides, message",
     [
@@ -148,6 +154,7 @@ def test_heatmap_validation_errors(client, overrides, message):
     response = client.post("/api/heatmap", heatmap_payload(**overrides), format="json")
     assert response.status_code == 400
     assert message in response.json()["detail"]
+
 
 def test_large_responses_are_gzipped(client, fake_providers):
     response = client.post(
