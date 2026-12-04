@@ -82,7 +82,7 @@ def plan_trip(request: TripRequest) -> TripPlan:
     for route_id, route, samples in zip(ROUTE_IDS, provider_routes, samples_by_route):
         checkpoints = []
         for sample in samples:
-            reading = forecasts[weather.snap(sample.position)].at(sample.eta)
+            reading = forecasts.for_point(sample.position).at(sample.eta)
             checkpoints.append(
                 CheckpointResult(sample, reading, assess(reading.as_sample(), request.weight_lb))
             )

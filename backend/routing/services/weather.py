@@ -1,8 +1,11 @@
 """
 Open-Meteo forecast client (https://open-meteo.com/en/docs). No API key required.
 Design:
-- Locations are snapped to a 0.1 degree grid (~7 mi), close to the forecast models'
-  own resolution, so nearby checkpoints on different routes share one forecast.
+- Locations are snapped to a grid (0.1 degree, ~7 mi, by default), close to the forecast
+  models' own resolution, so nearby checkpoints on different routes share one forecast.
+- Open-Meteo's free tier counts every location as one API call (600 per minute, 10,000 per
+  day). Each lookup is capped at MAX_LOCATIONS by coarsening the grid for very long trips,
+  so a plan plus its heatmap always fits inside the per-minute limit.
 - Up to 100 locations go in a single request, and batches run in parallel.
 - Every snapped location's hourly series is cached, so re-planning the same trip
   (or loading the heatmap right after the plan) is mostly cache hits.
@@ -29,7 +32,8 @@ logger = logging.getLogger(__name__)
 OPEN_METEO_URL = "https://api.open-meteo.com/v1/forecast"
 HOURLY_VARIABLES = "wind_speed_10m,wind_gusts_10m,rain,showers,snowfall"
 WINDOW_HOURS = 96  # forecast hours fetched from the departure hour onwards
-GRID_DEGREES = 0.1
+GRID_OPTIONS_DEGREES = (0.1, 0.2, 0.25, 0.5, 1.0)  # finest first
+MAX_LOCATIONS = 300  # per lookup; a plan + heatmap stays under 600/minute
 BATCH_SIZE = 100
 MAX_PARALLEL_REQUESTS = 4
 
@@ -94,12 +98,30 @@ class HourlySeries:
         return self.at(self.start + timedelta(hours=index))
 
 
-# Round a location to the forecast grid; forecasts are keyed by this.
-def snap(point: LatLng) -> LatLng:
+# Round a location to a forecast grid; forecasts are keyed by this.
+def snap(point: LatLng, grid: float = GRID_OPTIONS_DEGREES[0]) -> LatLng:
     return (
-        round(round(point[0] / GRID_DEGREES) * GRID_DEGREES, 4),
-        round(round(point[1] / GRID_DEGREES) * GRID_DEGREES, 4),
+        round(round(point[0] / grid) * grid, 4),
+        round(round(point[1] / grid) * grid, 4),
     )
+
+
+# The finest grid on which `points` need at most `max_locations` forecasts.
+def choose_grid(points: Sequence[LatLng], max_locations: int = MAX_LOCATIONS) -> float:
+    for grid in GRID_OPTIONS_DEGREES:
+        if len({snap(point, grid) for point in points}) <= max_locations:
+            return grid
+    return GRID_OPTIONS_DEGREES[-1]
+
+
+# Hourly forecasts for a set of points, looked up through the grid they were fetched on.
+@dataclass(frozen=True)
+class Forecasts:
+    grid: float
+    by_location: dict[LatLng, HourlySeries]
+
+    def for_point(self, point: LatLng) -> HourlySeries:
+        return self.by_location[snap(point, self.grid)]
 
 
 # The departure time floored to the hour, in UTC.
@@ -167,9 +189,14 @@ def _fetch_batch(locations: Sequence[LatLng], start: datetime) -> list[HourlySer
     return [_parse_series(payload) for payload in payloads]
 
 
-# Hourly forecasts from `start` for every point, keyed by `snap(point)`.
-def fetch_forecasts(points: Iterable[LatLng], start: datetime) -> dict[LatLng, HourlySeries]:
-    locations = list(dict.fromkeys(snap(point) for point in points))
+# Hourly forecasts from `start` for every point. Cached locations come from the cache;
+# the rest are fetched in parallel batches.
+def fetch_forecasts(
+    points: Iterable[LatLng], start: datetime, max_locations: int = MAX_LOCATIONS
+) -> Forecasts:
+    points = list(points)
+    grid = choose_grid(points, max_locations)
+    locations = list(dict.fromkeys(snap(point, grid) for point in points))
     forecasts: dict[LatLng, HourlySeries] = {}
     missing = []
     for location in locations:
@@ -189,9 +216,10 @@ def fetch_forecasts(points: Iterable[LatLng], start: datetime) -> dict[LatLng, H
                     cache.set(_cache_key(location, start), series)
 
     logger.info(
-        "Forecasts: %d locations, %d fetched in %d request(s)",
+        "Forecasts: %d locations on a %.2f deg grid, %d fetched in %d request(s)",
         len(locations),
+        grid,
         len(missing),
         len(batches),
     )
-    return forecasts
+    return Forecasts(grid, forecasts)
