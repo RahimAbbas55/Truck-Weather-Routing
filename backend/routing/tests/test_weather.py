@@ -122,3 +122,72 @@ def test_fetch_respects_the_location_budget(monkeypatch):
     forecasts = fetch_forecasts(points, START, max_locations=10)
     assert len(forecasts.by_location) <= 10
     assert all(forecasts.for_point(p) for p in points)
+
+
+class FakeResponse:
+    def __init__(self, status_code, payload=None):
+        self.status_code = status_code
+        self.ok = status_code < 400
+        self.headers = {"content-type": "application/json"}
+        self._payload = payload
+        self.text = ""
+
+    def json(self):
+        return self._payload
+
+
+def payload_for(n):
+    hourly = {
+        "time": [int(START.timestamp())],
+        "wind_speed_10m": [10.0],
+        "wind_gusts_10m": [15.0],
+        "rain": [0.0],
+        "showers": [0.0],
+        "snowfall": [0.0],
+    }
+    return [{"hourly": hourly} for _ in range(n)]
+
+
+@pytest.fixture
+def no_retry_delay(monkeypatch):
+    monkeypatch.setattr(weather, "RETRY_DELAY_SECONDS", 0)
+
+
+def test_fetch_batch_retries_once_after_a_timeout(monkeypatch, no_retry_delay):
+    calls = []
+
+    def flaky_get(url, params, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            raise weather.requests.Timeout("read timed out")
+        return FakeResponse(200, payload_for(2))
+
+    monkeypatch.setattr(weather._session, "get", flaky_get)
+    result = weather._fetch_batch([(40.0, -100.0), (41.0, -100.0)], START)
+    assert len(result) == 2 and len(calls) == 2
+
+
+def test_fetch_batch_retries_server_errors_but_not_rate_limits(monkeypatch, no_retry_delay):
+    responses = iter([FakeResponse(503), FakeResponse(200, payload_for(1))])
+    monkeypatch.setattr(weather._session, "get", lambda *a, **k: next(responses))
+    assert len(weather._fetch_batch([(40.0, -100.0)], START)) == 1
+
+    calls = []
+
+    def rate_limited(*args, **kwargs):
+        calls.append(1)
+        return FakeResponse(429, {"reason": "Minutely API request limit exceeded"})
+
+    monkeypatch.setattr(weather._session, "get", rate_limited)
+    with pytest.raises(weather.WeatherError, match="rate limit"):
+        weather._fetch_batch([(40.0, -100.0)], START)
+    assert len(calls) == 1
+
+
+def test_fetch_batch_gives_up_after_two_failures(monkeypatch, no_retry_delay):
+    def always_times_out(*args, **kwargs):
+        raise weather.requests.Timeout("read timed out")
+
+    monkeypatch.setattr(weather._session, "get", always_times_out)
+    with pytest.raises(weather.WeatherError, match="Could not reach"):
+        weather._fetch_batch([(40.0, -100.0)], START)
