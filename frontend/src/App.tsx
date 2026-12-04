@@ -2,6 +2,7 @@ import { lazy, Suspense, useState } from 'react'
 
 import { RouteList } from './components/RouteList'
 import { TripForm } from './components/TripForm'
+import { useHeatmap } from './hooks/useHeatmap'
 import { usePlan } from './hooks/usePlan'
 import type { PlanRequest } from './types'
 
@@ -12,7 +13,8 @@ const MapView = lazy(() =>
 )
 
 export default function App() {
-  const { plan, loading, error, submit } = usePlan()
+  const { plan, request, loading, error, submit } = usePlan()
+  const heatmap = useHeatmap(plan, request)
   // null = follow the recommendation; set when the user picks a route on the map or list.
   const [chosenRouteId, setChosenRouteId] = useState<string | null>(null)
   const selectedRouteId = chosenRouteId ?? plan?.recommended_route_id ?? null
@@ -70,7 +72,14 @@ export default function App() {
             </div>
           }
         >
-          <MapView plan={plan} selectedRouteId={selectedRouteId} onSelectRoute={setChosenRouteId} />
+          <MapView
+            plan={plan}
+            selectedRouteId={selectedRouteId}
+            onSelectRoute={setChosenRouteId}
+            heatmap={heatmap.heatmap}
+            heatmapLoading={heatmap.loading}
+            heatmapError={heatmap.error}
+          />
         </Suspense>
       </main>
     </div>
