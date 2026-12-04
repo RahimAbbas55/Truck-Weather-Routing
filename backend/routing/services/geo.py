@@ -4,12 +4,15 @@ Coordinates are (lat, lng) tuples internally. Distances are in miles.
 """
 
 from __future__ import annotations
+
 import math
 from bisect import bisect_right
 from collections.abc import Sequence
+
 LatLng = tuple[float, float]
 EARTH_RADIUS_MI = 3958.7613
 METERS_PER_MILE = 1609.344
+
 
 # Great-circle distance between two points in miles.
 def haversine_mi(a: LatLng, b: LatLng) -> float:
@@ -20,6 +23,7 @@ def haversine_mi(a: LatLng, b: LatLng) -> float:
     )
     return 2 * EARTH_RADIUS_MI * math.asin(math.sqrt(h))
 
+
 # Distance from the start of the line to each point, in miles.
 def cumulative_miles(points: Sequence[LatLng]) -> list[float]:
     totals = [0.0]
@@ -27,8 +31,10 @@ def cumulative_miles(points: Sequence[LatLng]) -> list[float]:
         totals.append(totals[-1] + haversine_mi(previous, current))
     return totals
 
+
 def interpolate(a: LatLng, b: LatLng, fraction: float) -> LatLng:
     return (a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction)
+
 
 # The point `mile` miles along the line (clamped to its ends).
 def point_at_mile(points: Sequence[LatLng], cumulative: Sequence[float], mile: float) -> LatLng:
@@ -41,6 +47,7 @@ def point_at_mile(points: Sequence[LatLng], cumulative: Sequence[float], mile: f
     fraction = (mile - cumulative[index]) / segment if segment else 0.0
     return interpolate(points[index], points[index + 1], fraction)
 
+
 # Initial compass bearing from a to b (0 = north, 90 = east).
 def bearing_deg(a: LatLng, b: LatLng) -> float:
     lat1, lat2 = math.radians(a[0]), math.radians(b[0])
@@ -48,6 +55,7 @@ def bearing_deg(a: LatLng, b: LatLng) -> float:
     x = math.sin(d_lng) * math.cos(lat2)
     y = math.cos(lat1) * math.sin(lat2) - math.sin(lat1) * math.cos(lat2) * math.cos(d_lng)
     return (math.degrees(math.atan2(x, y)) + 360) % 360
+
 
 # The point reached by travelling `distance_mi` from `start` on `bearing`.
 def destination_point(start: LatLng, bearing: float, distance_mi: float) -> LatLng:
@@ -63,6 +71,7 @@ def destination_point(start: LatLng, bearing: float, distance_mi: float) -> LatL
     )
     return (math.degrees(lat2), (math.degrees(lng2) + 540) % 360 - 180)
 
+
 # Distance from point to the start-end segment, in degrees (fine for simplification).
 def _perpendicular_distance(point: LatLng, start: LatLng, end: LatLng) -> float:
     (py, px), (ay, ax), (by, bx) = point, start, end
@@ -71,6 +80,7 @@ def _perpendicular_distance(point: LatLng, start: LatLng, end: LatLng) -> float:
         return math.hypot(px - ax, py - ay)
     t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
     return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
 
 def simplify(points: Sequence[LatLng], tolerance_deg: float = 0.002) -> list[LatLng]:
     """

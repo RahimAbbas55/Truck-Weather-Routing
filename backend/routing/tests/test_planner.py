@@ -1,14 +1,14 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from routing.services import here, planner, weather
+from routing.services import here, weather
 from routing.services.here import Place, ProviderRoute
 from routing.services.planner import TripRequest, plan_trip
 from routing.services.risk import RiskLevel
 from routing.services.weather import HourlySeries
 
-DEPARTURE = datetime(2026, 12, 5, 14, 0, tzinfo=timezone.utc)
+DEPARTURE = datetime(2026, 12, 5, 14, 0, tzinfo=UTC)
 HOURS = weather.WINDOW_HOURS + 1
 
 
@@ -19,7 +19,9 @@ def straight_route(lat: float, hours: float) -> ProviderRoute:
 
 def constant_series(wind_mph: float) -> HourlySeries:
     calm = (0.0,) * HOURS
-    return HourlySeries(weather.window_start(DEPARTURE), (wind_mph,) * HOURS, (wind_mph,) * HOURS, calm, calm)
+    return HourlySeries(
+        weather.window_start(DEPARTURE), (wind_mph,) * HOURS, (wind_mph,) * HOURS, calm, calm
+    )
 
 
 @pytest.fixture
@@ -63,7 +65,9 @@ def test_load_rules_flow_through_to_checkpoints(fake_providers):
 
 def test_risk_miles_cover_each_route_and_times_are_consistent(fake_providers):
     for result in plan_trip(request()).routes:
-        assert sum(result.summary.miles_by_level.values()) == pytest.approx(result.route.distance_mi)
+        assert sum(result.summary.miles_by_level.values()) == pytest.approx(
+            result.route.distance_mi
+        )
         assert result.arrival - result.departure == timedelta(seconds=result.route.duration_s)
         assert result.checkpoints[0].sample.eta == DEPARTURE
         assert len(result.geometry) <= len(result.route.points)
@@ -71,7 +75,9 @@ def test_risk_miles_cover_each_route_and_times_are_consistent(fake_providers):
 
 def test_warns_when_every_route_is_no_travel(monkeypatch, fake_providers):
     monkeypatch.setattr(
-        weather, "fetch_forecasts", lambda points, start: {weather.snap(p): constant_series(60) for p in points}
+        weather,
+        "fetch_forecasts",
+        lambda points, start: {weather.snap(p): constant_series(60) for p in points},
     )
     plan = plan_trip(request())
     assert any("No Travel" in w for w in plan.warnings)

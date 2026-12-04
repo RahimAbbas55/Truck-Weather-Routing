@@ -15,7 +15,7 @@ import math
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import requests
 from django.conf import settings
@@ -49,6 +49,7 @@ class WeatherReading:
 
     def as_sample(self) -> WeatherSample:
         return WeatherSample(self.wind_mph, self.rain_in_hr, self.snow_in_hr)
+
 
 # Hourly forecast for one location, starting at `start` (UTC, on the hour).
 @dataclass(frozen=True)
@@ -87,9 +88,11 @@ class HourlySeries:
             rain_in_hr=self.rain_in[bucket],
             snow_in_hr=self.snow_in[bucket],
         )
+
     # Forecast at whole hour `index` of the series (used by the heatmap).
     def hour(self, index: int) -> WeatherReading:
         return self.at(self.start + timedelta(hours=index))
+
 
 # Round a location to the forecast grid; forecasts are keyed by this.
 def snap(point: LatLng) -> LatLng:
@@ -98,27 +101,32 @@ def snap(point: LatLng) -> LatLng:
         round(round(point[1] / GRID_DEGREES) * GRID_DEGREES, 4),
     )
 
+
 # The departure time floored to the hour, in UTC.
 def window_start(departure: datetime) -> datetime:
-    return departure.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    return departure.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+
 
 def _cache_key(location: LatLng, start: datetime) -> str:
     return f"wx:{location[0]}:{location[1]}:{int(start.timestamp())}"
 
+
 def _values(hourly: dict, name: str) -> tuple[float, ...]:
     return tuple(float(v) if v is not None else 0.0 for v in hourly[name])
+
 
 def _parse_series(payload: dict) -> HourlySeries:
     hourly = payload["hourly"]
     rain = _values(hourly, "rain")
     showers = _values(hourly, "showers")
     return HourlySeries(
-        start=datetime.fromtimestamp(hourly["time"][0], tz=timezone.utc),
+        start=datetime.fromtimestamp(hourly["time"][0], tz=UTC),
         wind_mph=_values(hourly, "wind_speed_10m"),
         gust_mph=_values(hourly, "wind_gusts_10m"),
         rain_in=tuple(r + s for r, s in zip(rain, showers)),
         snow_in=_values(hourly, "snowfall"),
     )
+
 
 def _fetch_batch(locations: Sequence[LatLng], start: datetime) -> list[HourlySeries]:
     end = start + timedelta(hours=WINDOW_HOURS)
@@ -134,7 +142,9 @@ def _fetch_batch(locations: Sequence[LatLng], start: datetime) -> list[HourlySer
         "end_hour": end.strftime("%Y-%m-%dT%H:%M"),
     }
     try:
-        response = _session.get(OPEN_METEO_URL, params=params, timeout=settings.HTTP_TIMEOUT_SECONDS)
+        response = _session.get(
+            OPEN_METEO_URL, params=params, timeout=settings.HTTP_TIMEOUT_SECONDS
+        )
     except requests.RequestException as exc:
         logger.warning("Open-Meteo request failed: %s", exc)
         raise WeatherError("Could not reach the weather service. Please try again.") from exc
@@ -142,13 +152,20 @@ def _fetch_batch(locations: Sequence[LatLng], start: datetime) -> list[HourlySer
     if response.status_code == 429:
         raise WeatherError("Weather service rate limit reached. Please wait a moment and retry.")
     if not response.ok:
-        reason = response.json().get("reason", "") if "json" in response.headers.get("content-type", "") else ""
-        logger.warning("Open-Meteo returned %s: %s", response.status_code, reason or response.text[:300])
+        reason = (
+            response.json().get("reason", "")
+            if "json" in response.headers.get("content-type", "")
+            else ""
+        )
+        logger.warning(
+            "Open-Meteo returned %s: %s", response.status_code, reason or response.text[:300]
+        )
         raise WeatherError(f"The weather service rejected the request. {reason}".strip())
 
     data = response.json()
     payloads = data if isinstance(data, list) else [data]  # one location -> a bare object
     return [_parse_series(payload) for payload in payloads]
+
 
 # Hourly forecasts from `start` for every point, keyed by `snap(point)`.
 def fetch_forecasts(points: Iterable[LatLng], start: datetime) -> dict[LatLng, HourlySeries]:
@@ -171,5 +188,10 @@ def fetch_forecasts(points: Iterable[LatLng], start: datetime) -> dict[LatLng, H
                     forecasts[location] = series
                     cache.set(_cache_key(location, start), series)
 
-    logger.info("Forecasts: %d locations, %d fetched in %d request(s)", len(locations), len(missing), len(batches))
+    logger.info(
+        "Forecasts: %d locations, %d fetched in %d request(s)",
+        len(locations),
+        len(missing),
+        len(batches),
+    )
     return forecasts

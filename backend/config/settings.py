@@ -1,8 +1,10 @@
 """
 Django settings for the Weather-Aware Truck Routing backend.
 """
+
 import os
 from pathlib import Path
+
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -100,7 +102,7 @@ CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
         "LOCATION": "truck-routing",
-        "TIMEOUT": 60 * 30,  
+        "TIMEOUT": 60 * 30,
         "OPTIONS": {"MAX_ENTRIES": 10_000},
     }
 }

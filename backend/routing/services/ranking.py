@@ -8,9 +8,11 @@ Routes are ranked lexicographically by the brief's priorities:
 """
 
 from __future__ import annotations
-from .risk import RiskLevel
-from dataclasses import dataclass
+
 from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+
+from .risk import RiskLevel
 
 
 @dataclass(frozen=True)
@@ -20,14 +22,15 @@ class RouteRiskSummary:
     distance_mi: float
     miles_by_level: dict[RiskLevel, float]
     average_risk: float  # distance-weighted, 0 (Low) to 4 (No Travel)
-    
+
     def miles(self, level: RiskLevel) -> float:
         return self.miles_by_level.get(level, 0.0)
-    
+
     @property
     def max_level(self) -> RiskLevel:
         present = [level for level, miles in self.miles_by_level.items() if miles > 0]
         return max(present, default=RiskLevel.LOW)
+
 
 # Aggregate (miles, risk level) segments into a route-level summary.
 def summarize_route(
@@ -50,9 +53,11 @@ def summarize_route(
 def _format_miles(value: float) -> str:
     return f"{value:,.1f}".rstrip("0").rstrip(".") + " mi"
 
+
 def _format_minutes(value: float) -> str:
     hours, minutes = divmod(int(value), 60)
     return f"{hours} h {minutes:02d} min" if hours else f"{minutes} min"
+
 
 @dataclass(frozen=True)
 class Criterion:
@@ -60,12 +65,14 @@ class Criterion:
     value: Callable[[RouteRiskSummary], float]
     fmt: Callable[[float], str]
 
+
 def _miles_criterion(level: RiskLevel) -> Criterion:
     return Criterion(
         comparative=f"fewer {level.label} miles",
         value=lambda s: round(s.miles(level), 1),
         fmt=_format_miles,
     )
+
 
 CRITERIA: tuple[Criterion, ...] = (
     _miles_criterion(RiskLevel.NO_TRAVEL),
@@ -76,12 +83,15 @@ CRITERIA: tuple[Criterion, ...] = (
 )
 TRAVEL_TIME_INDEX = len(CRITERIA) - 1
 
+
 def sort_key(summary: RouteRiskSummary) -> tuple[float, ...]:
     return tuple(criterion.value(summary) for criterion in CRITERIA)
+
 
 def rank_routes(summaries: Iterable[RouteRiskSummary]) -> list[RouteRiskSummary]:
     """Best route first. Full ties keep the provider's original order (stable sort)."""
     return sorted(summaries, key=sort_key)
+
 
 def explain_recommendation(ranked: Sequence[RouteRiskSummary]) -> str:
     """One sentence on why the top route beat the runner-up."""
@@ -105,6 +115,7 @@ def explain_recommendation(ranked: Sequence[RouteRiskSummary]) -> str:
         f"Routes {best.route_id} and {runner_up.route_id} are equivalent on risk and "
         f"travel time; Route {best.route_id} is listed first by the routing provider."
     )
+
 
 # Warnings the driver should see even on the recommended route.
 def recommendation_warnings(ranked: Sequence[RouteRiskSummary]) -> list[str]:

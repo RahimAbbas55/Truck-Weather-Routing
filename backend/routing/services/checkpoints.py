@@ -3,12 +3,15 @@ Checkpoint sampling: points every N road miles, each with the truck's ETA.
 """
 
 from __future__ import annotations
-from .here import ProviderRoute
+
 from bisect import bisect_right
-from dataclasses import dataclass
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+
 from .geo import LatLng, cumulative_miles, point_at_mile
+from .here import ProviderRoute
+
 
 @dataclass(frozen=True)
 class CheckpointSample:
@@ -18,8 +21,11 @@ class CheckpointSample:
     eta: datetime
     segment_miles: float  # length of road this checkpoint represents (for risk mileage)
 
+
 # Seconds since departure at `mile`, interpolated between time marks.
-def interpolate_seconds(mark_miles: Sequence[float], mark_seconds: Sequence[float], mile: float) -> float:
+def interpolate_seconds(
+    mark_miles: Sequence[float], mark_seconds: Sequence[float], mile: float
+) -> float:
     if mile <= mark_miles[0]:
         return mark_seconds[0]
     if mile >= mark_miles[-1]:
@@ -30,6 +36,7 @@ def interpolate_seconds(mark_miles: Sequence[float], mark_seconds: Sequence[floa
         return mark_seconds[index + 1]
     fraction = (mile - mark_miles[index]) / span
     return mark_seconds[index] + (mark_seconds[index + 1] - mark_seconds[index]) * fraction
+
 
 # Place checkpoints at the origin, every `interval_mi` road miles, and the destination.
 def sample_checkpoints(
@@ -59,7 +66,9 @@ def sample_checkpoints(
     for index, road_mile in enumerate(road_miles):
         geometric_mile = road_mile / scale
         previous_edge = 0.0 if index == 0 else (road_miles[index - 1] + road_mile) / 2
-        next_edge = road_total if index == len(road_miles) - 1 else (road_mile + road_miles[index + 1]) / 2
+        next_edge = (
+            road_total if index == len(road_miles) - 1 else (road_mile + road_miles[index + 1]) / 2
+        )
         seconds = interpolate_seconds(mark_miles, mark_seconds, geometric_mile)
         samples.append(
             CheckpointSample(

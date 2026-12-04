@@ -6,14 +6,16 @@ Documentation:
 """
 
 from __future__ import annotations
+
 import logging
-import requests
-import flexpolyline
-from datetime import datetime, timezone
 from collections import Counter
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
+
+import flexpolyline
+import requests
 from django.conf import settings
 from django.core.cache import cache
-from dataclasses import dataclass, replace
 
 from .geo import (
     METERS_PER_MILE,
@@ -31,7 +33,7 @@ ROUTING_URL = "https://router.hereapi.com/v8/routes"
 AUTOSUGGEST_URL = "https://autosuggest.search.hereapi.com/v1/autosuggest"
 GEOCODE_URL = "https://geocode.search.hereapi.com/v1/geocode"
 
-CONTIGUOUS_US_BBOX = "bbox:-125,24,-66,50" 
+CONTIGUOUS_US_BBOX = "bbox:-125,24,-66,50"
 KG_PER_LB = 0.45359237
 ROUTE_COUNT = 3
 ROUTE_CACHE_SECONDS = 15 * 60
@@ -53,6 +55,7 @@ class Place:
     def latlng(self) -> LatLng:
         return (self.lat, self.lng)
 
+
 # A route as returned by HERE, normalised for the rest of the app.
 @dataclass(frozen=True)
 class ProviderRoute:
@@ -61,10 +64,10 @@ class ProviderRoute:
     distance_mi: float
     duration_s: float
     generated: bool = False  # True if built via a detour waypoint (see fetch_routes)
-    via_roads: tuple[str, ...] = () 
+    via_roads: tuple[str, ...] = ()
 
 
-# --- HTTP --- 
+# --- HTTP ---
 def _get(url: str, params: dict) -> dict:
     if not settings.HERE_API_KEY:
         raise HereError("HERE_API_KEY is not configured on the server.")
@@ -90,6 +93,7 @@ def _get(url: str, params: dict) -> dict:
 
 # --- Geocoding ---
 
+
 def autosuggest(query: str, limit: int = 6) -> list[Place]:
     """Address/place suggestions for a partially typed query (US only)."""
     data = _get(
@@ -103,6 +107,7 @@ def autosuggest(query: str, limit: int = 6) -> list[Place]:
             label = item.get("address", {}).get("label") or item.get("title", "")
             places.append(Place(label, position["lat"], position["lng"]))
     return places
+
 
 def geocode(query: str) -> Place:
     """Resolve free text to a single place (US only)."""
@@ -149,7 +154,7 @@ def parse_route(raw: dict) -> ProviderRoute:
         duration_s=elapsed_s,
         via_roads=tuple(road for road, _ in road_lengths.most_common(2)),
     )
-    
+
 
 def _request_routes(
     origin: Place,
@@ -174,6 +179,7 @@ def _request_routes(
     data = _get(ROUTING_URL, params)
     return [parse_route(route) for route in data.get("routes", [])]
 
+
 # Candidate via-points to force a genuinely different route.
 def detour_waypoints(origin: Place, destination: Place) -> list[LatLng]:
     distance = haversine_mi(origin.latlng, destination.latlng)
@@ -185,6 +191,7 @@ def detour_waypoints(origin: Place, destination: Place) -> list[LatLng]:
         for side in (90, -90):
             waypoints.append(destination_point(midpoint, (heading + side) % 360, offset))
     return waypoints
+
 
 # True if two routes follow essentially the same roads.
 def is_similar(a: ProviderRoute, b: ProviderRoute, tolerance_mi: float = 3.0) -> bool:
@@ -199,11 +206,12 @@ def is_similar(a: ProviderRoute, b: ProviderRoute, tolerance_mi: float = 3.0) ->
         )
     return total / (samples - 1) < tolerance_mi
 
+
 # Return up to three distinct truck routes.
 def fetch_routes(
     origin: Place, destination: Place, departure: datetime, weight_lb: float
 ) -> list[ProviderRoute]:
-    hour = departure.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    hour = departure.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
     cache_key = (
         f"routes:{origin.lat:.4f},{origin.lng:.4f}:{destination.lat:.4f},{destination.lng:.4f}"
         f":{int(hour.timestamp())}:{round(weight_lb)}"
@@ -213,6 +221,7 @@ def fetch_routes(
         routes = _fetch_distinct_routes(origin, destination, departure, weight_lb)
         cache.set(cache_key, routes, ROUTE_CACHE_SECONDS)
     return routes
+
 
 # # Return up to three distinct truck routes.
 def _fetch_distinct_routes(

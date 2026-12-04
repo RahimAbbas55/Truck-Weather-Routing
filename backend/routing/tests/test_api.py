@@ -1,20 +1,26 @@
-import pytest
 from datetime import timedelta
-from django.utils import timezone
+
+import pytest
 from django.core.cache import cache
+from django.utils import timezone
 from rest_framework.test import APIClient
+
 from routing.services import here, weather
-from routing.services.weather import HourlySeries
 from routing.services.here import HereError, Place, ProviderRoute
+from routing.services.weather import HourlySeries
+
 HOURS = weather.WINDOW_HOURS + 1
+
 
 @pytest.fixture(autouse=True)
 def clear_cache():
     cache.clear()
 
+
 @pytest.fixture
 def client():
     return APIClient()
+
 
 @pytest.fixture
 def fake_providers(monkeypatch):
@@ -29,6 +35,7 @@ def fake_providers(monkeypatch):
 
     monkeypatch.setattr(weather, "fetch_forecasts", fake_forecasts)
 
+
 def payload(**overrides):
     body = {
         "origin": {"label": "Origin", "lat": 40.0, "lng": -100.0},
@@ -40,8 +47,10 @@ def payload(**overrides):
     body.update(overrides)
     return body
 
+
 def test_health(client):
     assert client.get("/api/health").json() == {"status": "ok"}
+
 
 def test_plan_returns_contract_shape(client, fake_providers):
     response = client.post("/api/plan", payload(), format="json")
@@ -58,6 +67,7 @@ def test_plan_returns_contract_shape(client, fake_providers):
     assert checkpoint["drivers"] == ["wind"]
     assert set(checkpoint["weather"]) == {"wind_mph", "gust_mph", "rain_in_hr", "snow_in_hr"}
 
+
 @pytest.mark.parametrize(
     "overrides, message",
     [
@@ -73,6 +83,7 @@ def test_plan_validation_errors(client, overrides, message):
     assert response.status_code == 400
     assert message in response.json()["detail"]
 
+
 def test_plan_reports_provider_failures_as_502(client, monkeypatch):
     def failing(*args):
         raise HereError("No truck route found between these locations.")
@@ -82,9 +93,11 @@ def test_plan_reports_provider_failures_as_502(client, monkeypatch):
     assert response.status_code == 502
     assert response.json()["detail"] == "No truck route found between these locations."
 
+
 def test_autosuggest_ignores_short_queries(client, monkeypatch):
     monkeypatch.setattr(here, "autosuggest", lambda q: pytest.fail("should not call HERE"))
     assert client.get("/api/autosuggest?q=d").json() == {"results": []}
+
 
 def test_autosuggest_returns_and_caches_places(client, monkeypatch):
     calls = []
@@ -96,5 +109,9 @@ def test_autosuggest_returns_and_caches_places(client, monkeypatch):
     monkeypatch.setattr(here, "autosuggest", fake_autosuggest)
     first = client.get("/api/autosuggest?q=Denver").json()
     second = client.get("/api/autosuggest?q=denver").json()
-    assert first == second == {"results": [{"label": "Denver, CO, United States", "lat": 39.74, "lng": -104.99}]}
+    assert (
+        first
+        == second
+        == {"results": [{"label": "Denver, CO, United States", "lat": 39.74, "lng": -104.99}]}
+    )
     assert calls == ["Denver"]

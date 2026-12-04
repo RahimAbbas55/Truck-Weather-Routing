@@ -3,17 +3,20 @@ Weather risk classification for a single checkpoint.
 """
 
 from __future__ import annotations
+
 from dataclasses import dataclass
 from enum import IntEnum
 
 
 class RiskLevel(IntEnum):
     """Ordered risk levels: a higher value is more dangerous."""
+
     LOW = 0
     MODERATE = 1
     HIGH = 2
     SEVERE = 3
     NO_TRAVEL = 4
+
     @property
     def label(self) -> str:
         return self.name.replace("_", " ").title()
@@ -22,9 +25,11 @@ class RiskLevel(IntEnum):
 @dataclass(frozen=True)
 class Threshold:
     """The value at which a weather condition reaches `level`."""
+
     minimum: float
     level: RiskLevel
     inclusive: bool = True
+
     def matches(self, value: float) -> bool:
         return value >= self.minimum if self.inclusive else value > self.minimum
 
@@ -56,12 +61,14 @@ SEVERE_WIND_NO_TRAVEL_ABOVE_LB = 30_000  # 45–54 mph + >30,000 lb -> No Travel
 HIGH_WIND_SEVERE_ABOVE_LB = 40_000  # 35–44 mph + >40,000 lb -> Severe
 # (>= 55 mph is already No Travel for any load via WIND_MPH_THRESHOLDS.)
 
+
 def classify(value: float, thresholds: tuple[Threshold, ...]) -> RiskLevel:
     """Return the risk level for `value` against an ordered threshold table."""
     for threshold in thresholds:
         if threshold.matches(value):
             return threshold.level
     return RiskLevel.LOW
+
 
 def apply_load_rules(wind_level: RiskLevel, weight_lb: float) -> RiskLevel:
     """Escalate a wind risk level according to the truck's load weight."""
@@ -71,9 +78,11 @@ def apply_load_rules(wind_level: RiskLevel, weight_lb: float) -> RiskLevel:
         return RiskLevel.SEVERE
     return wind_level
 
+
 @dataclass(frozen=True)
 class WeatherSample:
     """Forecast conditions at one place and time."""
+
     wind_mph: float
     rain_in_hr: float
     snow_in_hr: float
@@ -82,11 +91,13 @@ class WeatherSample:
 @dataclass(frozen=True)
 class RiskAssessment:
     """Risk at a checkpoint, with the per-condition breakdown behind it."""
+
     level: RiskLevel
     wind: RiskLevel
     rain: RiskLevel
     snow: RiskLevel
     load_adjusted: bool  # True when the load rules raised the wind level
+
     @property
     def drivers(self) -> tuple[str, ...]:
         """The condition(s) responsible for the overall level; empty when Low."""
@@ -94,6 +105,7 @@ class RiskAssessment:
             return ()
         conditions = (("wind", self.wind), ("rain", self.rain), ("snow", self.snow))
         return tuple(name for name, level in conditions if level == self.level)
+
 
 def assess(sample: WeatherSample, weight_lb: float) -> RiskAssessment:
     """Classify a checkpoint: the overall level is the worst single condition."""

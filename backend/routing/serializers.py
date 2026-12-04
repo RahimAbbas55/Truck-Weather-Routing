@@ -3,21 +3,27 @@
 """
 
 from __future__ import annotations
+
 from datetime import timedelta
-from .services.here import Place
+
 from django.utils import timezone
-from .services.risk import RiskLevel
 from rest_framework import serializers
+
 from .services.geo import LatLng, haversine_mi
+from .services.here import Place
 from .services.planner import CheckpointResult, RouteResult, TripPlan, TripRequest
+from .services.risk import RiskLevel
+
 MAX_DEPARTURE_AHEAD = timedelta(days=7)
 DEPARTURE_GRACE = timedelta(hours=1)  # allow "now" even if the form sat open a while
 MAX_WEIGHT_LB = 150_000  # well above the 80,000 lb US federal limit, to allow permitted loads
+
 
 class PlaceSerializer(serializers.Serializer):
     label = serializers.CharField(max_length=300)
     lat = serializers.FloatField(min_value=-90, max_value=90)
     lng = serializers.FloatField(min_value=-180, max_value=180)
+
 
 class PlanRequestSerializer(serializers.Serializer):
     origin = PlaceSerializer()
@@ -31,12 +37,17 @@ class PlanRequestSerializer(serializers.Serializer):
         if value < now - DEPARTURE_GRACE:
             raise serializers.ValidationError("Departure time is in the past.")
         if value > now + MAX_DEPARTURE_AHEAD:
-            raise serializers.ValidationError("Departure must be within the next 7 days (forecast range).")
+            raise serializers.ValidationError(
+                "Departure must be within the next 7 days (forecast range)."
+            )
         return value
 
     def validate(self, data):
         origin, destination = data["origin"], data["destination"]
-        if haversine_mi((origin["lat"], origin["lng"]), (destination["lat"], destination["lng"])) < 1:
+        if (
+            haversine_mi((origin["lat"], origin["lng"]), (destination["lat"], destination["lng"]))
+            < 1
+        ):
             raise serializers.ValidationError("Origin and destination must be different places.")
         return data
 
@@ -50,6 +61,7 @@ class PlanRequestSerializer(serializers.Serializer):
             interval_mi=int(data["interval_mi"]),
         )
 
+
 def first_error(errors) -> str:
     """The first human-readable message from a (possibly nested) DRF error structure."""
     if isinstance(errors, dict):
@@ -60,9 +72,11 @@ def first_error(errors) -> str:
         return first_error(errors[0])
     return str(errors)
 
+
 # --- Response shaping ---
 def _lnglat(point: LatLng) -> list[float]:
     return [round(point[1], 5), round(point[0], 5)]
+
 
 def _checkpoint(result: CheckpointResult) -> dict:
     sample, reading, assessment = result.sample, result.reading, result.assessment
@@ -82,6 +96,7 @@ def _checkpoint(result: CheckpointResult) -> dict:
         "load_adjusted": assessment.load_adjusted,
     }
 
+
 def _route(result: RouteResult) -> dict:
     summary = result.summary
     return {
@@ -99,6 +114,7 @@ def _route(result: RouteResult) -> dict:
         "max_risk": summary.max_level.name,
         "is_generated": result.route.generated,
     }
+
 
 def serialize_plan(plan: TripPlan) -> dict:
     return {
