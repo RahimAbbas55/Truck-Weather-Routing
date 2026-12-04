@@ -6,10 +6,8 @@ Trip planner: ties routing, checkpoints, weather, risk and ranking together.
 """
 
 from __future__ import annotations
-
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-
 from . import here, weather
 from .checkpoints import CheckpointSample, sample_checkpoints
 from .geo import LatLng, simplify
@@ -23,9 +21,7 @@ from .ranking import (
 )
 from .risk import RiskAssessment, assess
 from .weather import WeatherReading
-
 ROUTE_IDS = ("A", "B", "C")
-
 
 @dataclass(frozen=True)
 class TripRequest:
@@ -35,13 +31,11 @@ class TripRequest:
     weight_lb: float
     interval_mi: int
 
-
 @dataclass(frozen=True)
 class CheckpointResult:
     sample: CheckpointSample
     reading: WeatherReading
     assessment: RiskAssessment
-
 
 @dataclass(frozen=True)
 class RouteResult:
@@ -54,14 +48,12 @@ class RouteResult:
     departure: datetime
     arrival: datetime
 
-
 @dataclass(frozen=True)
 class TripPlan:
     routes: list[RouteResult]  # best first
     recommended_route_id: str
     recommendation_reason: str
     warnings: list[str]
-
 
 def plan_trip(request: TripRequest) -> TripPlan:
     provider_routes = here.fetch_routes(
