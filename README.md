@@ -11,7 +11,7 @@ load-aware rules, and recommends the best route.
 
 | Layer     | Technology |
 |-----------|------------|
-| Frontend  | React 18, TypeScript, Vite, Tailwind CSS, MapLibre GL, deck.gl |
+| Frontend  | React 19, TypeScript, Vite, Tailwind CSS, MapLibre GL, deck.gl |
 | Backend   | Python 3.12, Django 6, Django REST Framework |
 | Routing   | HERE Routing API v8 (truck mode, load-aware) |
 | Geocoding | HERE Geocoding & Search (Autosuggest) |
@@ -35,7 +35,19 @@ POST /api/plan
   └─ 6. Ranking ─────────────────── recommendation + one-sentence reason + warnings
 ```
 
+```
+POST /api/heatmap   (called right after the plan, with its route lines)
+  │
+  ├─ 1. Corridor ── grid cells within 40 mi of any route; cell size grows with trip
+  │                 length (0.4° → 1.0°) so there are never more than 250 cells
+  ├─ 2. Weather ─── one batched forecast lookup for every cell (shares the plan's cache)
+  └─ 3. Risk ────── same rules and load weight as the checkpoints, for every cell
+                    and every hour 0–48 → sent as [hour][cell] arrays
+```
+
 All third-party calls happen on the server, so the HERE API key is never exposed to the browser.
+The browser receives all 49 heatmap hours at once, so the forecast slider only switches which
+hour is drawn: it never waits on the network.
 
 ## Project structure
 
@@ -47,10 +59,11 @@ backend/
       geo.py               Distance, interpolation, bearings, line simplification
       here.py              HERE client: autosuggest, geocoding, truck routes + detour fallback
       checkpoints.py       Checkpoints every N road miles with span-based ETAs
-      weather.py           Batched, cached Open-Meteo client; reading at an exact time
+      weather.py           Batched, cached Open-Meteo client within free-tier limits
       risk.py              Risk table + load rules (single checkpoint)
       ranking.py           Route summary, ranking, recommendation reason, warnings
-      planner.py           Orchestrates the full pipeline
+      planner.py           Orchestrates the full plan pipeline
+      heatmap.py           Corridor grid + 0–48 h risk for the forecast slider
     serializers.py         Request validation + response shaping (matches types.ts)
     views.py               API endpoints
     tests/                 pytest suite (offline: HERE and Open-Meteo are faked)
@@ -97,6 +110,7 @@ the best route crosses Severe or No Travel conditions.
 | `GET`  | `/api/health` | Liveness check → `{"status": "ok"}` |
 | `GET`  | `/api/autosuggest?q=chica` | Place suggestions → `{"results": [{label, lat, lng}]}` |
 | `POST` | `/api/plan` | Three ranked routes with checkpoints, risk and a recommendation |
+| `POST` | `/api/heatmap` | Corridor risk grid for every hour 0–48 after departure |
 
 **`POST /api/plan` request:**
 
@@ -137,17 +151,56 @@ the best route crosses Severe or No Travel conditions.
 }
 ```
 
+**`POST /api/heatmap` request** (`routes` are the plan response's `geometry` lines):
+
+```json
+{
+  "departure": "2026-12-05T08:00:00-07:00",
+  "weight_lb": 42000,
+  "routes": [[[-104.99, 39.74], [-104.74, 39.98], "..."], "..."]
+}
+```
+
+**Response (abridged):**
+
+```json
+{
+  "start_hour": "2026-12-05T15:00:00+00:00",
+  "hours": 49,
+  "cell_degrees": 0.5,
+  "cells": [[-105.0, 39.5], [-104.5, 39.5], "..."],
+  "risk":       [[0, 0, 1, "..."], "... one row per hour"],
+  "wind_mph":   [[8.2, 9.1, 26.4, "..."], "..."],
+  "rain_in_hr": [[0.0, 0.0, 0.02, "..."], "..."],
+  "snow_in_hr": [[0.0, 0.0, 0.0, "..."], "..."]
+}
+```
+
+`risk` values are 0 = Low … 4 = No Travel. Every heatmap array is indexed `[hour][cell]`.
+
 Coordinates are `[lng, lat]` (GeoJSON order). Errors return `{"detail": "..."}` with **400**
 for invalid input and **502** when HERE or Open-Meteo fails. Full types: `frontend/src/types.ts`.
 
 ## Performance
 
-- **One batched weather call per plan.** All checkpoints on all routes are snapped to a
-  0.1° grid (~7 mi, close to forecast model resolution) and deduplicated, then fetched up to
-  100 locations per request, in parallel. 341 checkpoints → 310 locations → ~1.5 s.
+- **One batched weather lookup per request.** Points are snapped to a forecast grid and
+  deduplicated, then fetched up to 100 locations per request, in parallel.
+- **Stays within Open-Meteo's free tier.** The free tier counts every location as one call
+  (600/minute, 10,000/day), so each lookup is capped at 300 locations by coarsening the grid
+  on very long trips (0.1° → 0.2° → 0.25° → 0.5°). A plan plus its heatmap therefore never
+  exceeds the per-minute limit. Measured on real routes:
+
+  | Trip | Plan (25 mi checkpoints) | Plan (10 mi) | Heatmap cells |
+  |------|-------------------------|--------------|---------------|
+  | Seattle → Missoula | 55 locations | 126 | 117 (0.4°) |
+  | Denver → Chicago | 125 | 273 | 245 (0.5°) |
+  | Los Angeles → New York | 285 | 253 | 195 (0.8°) |
+
 - **Caching.** Forecasts (30 min), HERE routes (15 min, keyed by trip, departure hour and load)
   and autosuggest results (24 h). Re-planning the same trip with a different checkpoint
   interval skips HERE entirely (~4 s → ~1.4 s).
+- **Gzip.** API responses are compressed: Denver → Chicago plan 51 KB → 12 KB, heatmap
+  176 KB → 22 KB.
 - **Small map payloads.** Route lines are simplified with Ramer–Douglas–Peucker
   (~7,700 → ~280 points for Denver → Chicago) with no visible difference.
 
@@ -177,6 +230,13 @@ for invalid input and **502** when HERE or Open-Meteo fails. Full types: `fronte
   are discarded, so a trip with only one sensible road may show fewer than three.
 - **Coverage:** contiguous United States; departures from now up to 7 days ahead. Forecasts are
   fetched for 96 hours from departure; anything beyond uses the last hour, with a warning.
+- **Forecast location precision:** checkpoints use a 0.1° (~7 mi) forecast grid, coarsened
+  on very long trips to stay within the free tier. Every checkpoint is still read at its own
+  ETA, so timing stays precise even when neighbouring checkpoints share a location.
+- **Heatmap hour 0 is the departure hour** (floored to the hour), so the slider shows
+  conditions from departure to 48 hours later: the window the truck is actually on the road.
+- **Heatmap corridor:** cells within 40 miles of any route. Each cell shows the forecast at
+  its centre; the same risk rules and load weight as the checkpoints apply.
 
 ## Running locally
 
@@ -194,7 +254,7 @@ python manage.py runserver
 
 ```bash
 cd backend
-pytest                              # 99 tests, fully offline
+pytest                              # 118 tests, fully offline
 ruff check . && ruff format --check .
 ```
 
@@ -204,6 +264,6 @@ ruff check . && ruff format --check .
 - [x] Route ranking and recommendation reason
 - [x] Routing, checkpoints and weather sampling
 - [x] Plan and autosuggest API
-- [ ] Corridor heatmap (0–48 h)
+- [x] Corridor heatmap API (0–48 h)
 - [ ] Frontend map, route cards and heatmap slider
 - [ ] Deployment
