@@ -79,7 +79,7 @@ export interface HeatmapRequest {
 export interface HeatmapResponse {
   start_hour: string; // ISO 8601, hour 0 of the slider
   hours: number; // 49 -> slider values 0..48
-  cell_size_mi: number;
+  cell_degrees: number;
   cells: LngLat[]; // grid cell centres along the corridor
   // Indexed [hour][cell]: the slider swaps one array, no re-fetching.
   risk: number[][]; // RiskLevel as 0-4
