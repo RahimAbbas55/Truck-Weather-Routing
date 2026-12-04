@@ -31,7 +31,7 @@ ROUTING_URL = "https://router.hereapi.com/v8/routes"
 AUTOSUGGEST_URL = "https://autosuggest.search.hereapi.com/v1/autosuggest"
 GEOCODE_URL = "https://geocode.search.hereapi.com/v1/geocode"
 
-US_CENTER = "39.8283,-98.5795"  # biases suggestions towards the contiguous US
+CONTIGUOUS_US_BBOX = "bbox:-125,24,-66,50" 
 KG_PER_LB = 0.45359237
 ROUTE_COUNT = 3
 ROUTE_CACHE_SECONDS = 15 * 60
@@ -94,7 +94,7 @@ def autosuggest(query: str, limit: int = 6) -> list[Place]:
     """Address/place suggestions for a partially typed query (US only)."""
     data = _get(
         AUTOSUGGEST_URL,
-        {"q": query, "at": US_CENTER, "in": "countryCode:USA", "limit": limit},
+        {"q": query, "in": CONTIGUOUS_US_BBOX, "limit": limit},
     )
     places = []
     for item in data.get("items", []):
