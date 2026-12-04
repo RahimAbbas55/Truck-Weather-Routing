@@ -10,6 +10,7 @@ import logging
 import requests
 import flexpolyline
 from datetime import datetime
+from collections import Counter
 from django.conf import settings
 from dataclasses import dataclass, replace
 
@@ -58,6 +59,7 @@ class ProviderRoute:
     distance_mi: float
     duration_s: float
     generated: bool = False  # True if built via a detour waypoint (see fetch_routes)
+    via_roads: tuple[str, ...] = () 
 
 
 # --- HTTP --- 
@@ -115,6 +117,7 @@ def parse_route(raw: dict) -> ProviderRoute:
     """Flatten a HERE route (one or more sections) into a single line with time marks."""
     points: list[LatLng] = []
     time_marks: list[tuple[int, float]] = []
+    road_lengths: Counter[str] = Counter()
     elapsed_s = 0.0
     length_m = 0.0
 
@@ -130,6 +133,8 @@ def parse_route(raw: dict) -> ProviderRoute:
             for span in spans:
                 time_marks.append((base + span["offset"], elapsed_s))
                 elapsed_s += span["duration"]
+                for road in span.get("routeNumbers", []):
+                    road_lengths[road["value"]] += span.get("length", 0)
         else:  # no span data: fall back to a linear estimate over the section
             time_marks.append((base, elapsed_s))
             elapsed_s += summary["duration"]
@@ -140,8 +145,9 @@ def parse_route(raw: dict) -> ProviderRoute:
         time_marks=time_marks,
         distance_mi=length_m / METERS_PER_MILE,
         duration_s=elapsed_s,
+        via_roads=tuple(road for road, _ in road_lengths.most_common(2)),
     )
-
+    
 
 def _request_routes(
     origin: Place,
@@ -159,7 +165,7 @@ def _request_routes(
         "vehicle[grossWeight]": round(weight_lb * KG_PER_LB),
         "alternatives": alternatives,
         "return": "polyline,summary",
-        "spans": "duration,length",
+        "spans": "duration,length,dynamicSpeedInfo,routeNumbers",
     }
     if via:
         params["via"] = f"{via[0]},{via[1]}!passThrough=true"
