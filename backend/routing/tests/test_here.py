@@ -97,3 +97,13 @@ def test_fetch_routes_raises_when_no_route(monkeypatch):
     monkeypatch.setattr(here, "_request_routes", lambda *a, **k: [])
     with pytest.raises(HereError):
         fetch_routes(DENVER, CHICAGO, DEPARTURE, 30000)
+
+def test_parse_route_names_main_highways_by_distance():
+    spans = [
+        {"offset": 0, "duration": 600, "length": 30000, "routeNumbers": [{"value": "I-76"}]},
+        {"offset": 1, "duration": 3000, "length": 90000, "routeNumbers": [{"value": "I-80"}]},
+        {"offset": 2, "duration": 60, "length": 1000, "routeNumbers": [{"value": "US-6"}]},
+    ]
+    section = make_section([(40, -100), (40, -99.5), (40, -99), (40, -98.9)], spans, 121000, 3660)
+    assert parse_route({"sections": [section]}).via_roads == ("I-80", "I-76")
+
