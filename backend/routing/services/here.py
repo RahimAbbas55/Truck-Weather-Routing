@@ -9,9 +9,10 @@ from __future__ import annotations
 import logging
 import requests
 import flexpolyline
-from datetime import datetime
+from datetime import datetime, timezone
 from collections import Counter
 from django.conf import settings
+from django.core.cache import cache
 from dataclasses import dataclass, replace
 
 from .geo import (
@@ -33,6 +34,7 @@ GEOCODE_URL = "https://geocode.search.hereapi.com/v1/geocode"
 US_CENTER = "39.8283,-98.5795"  # biases suggestions towards the contiguous US
 KG_PER_LB = 0.45359237
 ROUTE_COUNT = 3
+ROUTE_CACHE_SECONDS = 15 * 60
 
 _session = requests.Session()
 
@@ -199,6 +201,21 @@ def is_similar(a: ProviderRoute, b: ProviderRoute, tolerance_mi: float = 3.0) ->
 
 # Return up to three distinct truck routes.
 def fetch_routes(
+    origin: Place, destination: Place, departure: datetime, weight_lb: float
+) -> list[ProviderRoute]:
+    hour = departure.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    cache_key = (
+        f"routes:{origin.lat:.4f},{origin.lng:.4f}:{destination.lat:.4f},{destination.lng:.4f}"
+        f":{int(hour.timestamp())}:{round(weight_lb)}"
+    )
+    routes = cache.get(cache_key)
+    if routes is None:
+        routes = _fetch_distinct_routes(origin, destination, departure, weight_lb)
+        cache.set(cache_key, routes, ROUTE_CACHE_SECONDS)
+    return routes
+
+# # Return up to three distinct truck routes.
+def _fetch_distinct_routes(
     origin: Place, destination: Place, departure: datetime, weight_lb: float
 ) -> list[ProviderRoute]:
     routes = _request_routes(
