@@ -15,13 +15,13 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from collections.abc import Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import requests
-from django.conf import settings
 from django.core.cache import cache
 
 from .geo import LatLng
@@ -34,8 +34,15 @@ HOURLY_VARIABLES = "wind_speed_10m,wind_gusts_10m,rain,showers,snowfall"
 WINDOW_HOURS = 96  # forecast hours fetched from the departure hour onwards
 GRID_OPTIONS_DEGREES = (0.1, 0.2, 0.25, 0.5, 1.0)  # finest first
 MAX_LOCATIONS = 300  # per lookup; a plan + heatmap stays under 600/minute
-BATCH_SIZE = 100
-MAX_PARALLEL_REQUESTS = 4
+# Smaller batches in parallel: a 300-location lookup is 6 requests at once, and if one
+# stalls, retrying it re-fetches only 50 locations.
+BATCH_SIZE = 50
+MAX_PARALLEL_REQUESTS = 6
+# Open-Meteo normally answers in 0.4-1.6 s but occasionally stalls; give up on a request
+# after 10 s and try it once more rather than failing the whole plan.
+REQUEST_TIMEOUT = (5, 10)  # (connect, read) seconds
+ATTEMPTS = 2
+RETRY_DELAY_SECONDS = 0.5
 
 _session = requests.Session()
 
@@ -150,6 +157,26 @@ def _parse_series(payload: dict) -> HourlySeries:
     )
 
 
+# GET Open-Meteo, retrying once after a timeout, dropped connection or server error.
+# Rate limits (429) and bad requests (4xx) are not retried: repeating them can't help.
+def _get_with_retry(params: dict) -> requests.Response:
+    for attempt in range(1, ATTEMPTS + 1):
+        try:
+            response = _session.get(OPEN_METEO_URL, params=params, timeout=REQUEST_TIMEOUT)
+        except requests.RequestException as exc:
+            logger.warning("Open-Meteo request failed (attempt %d): %s", attempt, exc)
+            if attempt == ATTEMPTS:
+                raise WeatherError(
+                    "Could not reach the weather service. Please try again."
+                ) from exc
+        else:
+            if response.status_code < 500 or attempt == ATTEMPTS:
+                return response
+            logger.warning("Open-Meteo returned %s (attempt %d)", response.status_code, attempt)
+        time.sleep(RETRY_DELAY_SECONDS)
+    raise AssertionError("unreachable")  # the loop always returns or raises
+
+
 def _fetch_batch(locations: Sequence[LatLng], start: datetime) -> list[HourlySeries]:
     end = start + timedelta(hours=WINDOW_HOURS)
     params = {
@@ -163,14 +190,7 @@ def _fetch_batch(locations: Sequence[LatLng], start: datetime) -> list[HourlySer
         "start_hour": start.strftime("%Y-%m-%dT%H:%M"),
         "end_hour": end.strftime("%Y-%m-%dT%H:%M"),
     }
-    try:
-        response = _session.get(
-            OPEN_METEO_URL, params=params, timeout=settings.HTTP_TIMEOUT_SECONDS
-        )
-    except requests.RequestException as exc:
-        logger.warning("Open-Meteo request failed: %s", exc)
-        raise WeatherError("Could not reach the weather service. Please try again.") from exc
-
+    response = _get_with_retry(params)
     if response.status_code == 429:
         raise WeatherError("Weather service rate limit reached. Please wait a moment and retry.")
     if not response.ok:
