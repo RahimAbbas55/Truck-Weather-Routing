@@ -5,6 +5,7 @@ import { ScatterplotLayer, SolidPolygonLayer } from '@deck.gl/layers'
 import { RISK_RGB, riskFromIndex } from '../lib/risk'
 import type { TruckState } from '../lib/truck'
 import type { HeatmapResponse, LngLat } from '../types'
+import type { InterleavedProps } from './interleaved'
 
 // Low risk is nearly transparent so the map stays readable; danger stands out.
 const RISK_ALPHA = [28, 120, 155, 180, 205]
@@ -29,10 +30,17 @@ export function heatmapCells(heatmap: HeatmapResponse): HeatmapCell[] {
   }))
 }
 
-export function buildHeatmapLayer(heatmap: HeatmapResponse, cells: HeatmapCell[], hour: number) {
+// Drawn under the basemap's labels (`labelLayerId`) so place names stay readable.
+export function buildHeatmapLayer(
+  heatmap: HeatmapResponse,
+  cells: HeatmapCell[],
+  hour: number,
+  labelLayerId?: string,
+) {
   const risk = heatmap.risk[hour]
-  return new SolidPolygonLayer<HeatmapCell>({
+  return new SolidPolygonLayer<HeatmapCell, InterleavedProps>({
     id: 'heatmap',
+    beforeId: labelLayerId,
     data: cells,
     pickable: true,
     getPolygon: (cell) => cell.polygon,
@@ -53,7 +61,7 @@ export function buildTruckLayer(truck: TruckState) {
     pickable: true,
     getPosition: (d) => d.position,
     getFillColor: [255, 255, 255],
-    getLineColor: [56, 189, 248], // sky-400, the selected-route colour
+    getLineColor: [2, 132, 199], // sky-600, the selected-route colour
     getRadius: 9,
     getLineWidth: 4,
     radiusUnits: 'pixels',

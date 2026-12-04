@@ -4,10 +4,13 @@ import { PathLayer, ScatterplotLayer } from '@deck.gl/layers'
 
 import { RISK_RGB, type Rgb } from '../lib/risk'
 import type { Checkpoint, LngLat, PlanResponse, RouteOption } from '../types'
+import type { InterleavedProps } from './interleaved'
 
-const SELECTED_ROUTE: Rgb = [56, 189, 248] // sky-400
-const OTHER_ROUTE: Rgb = [148, 163, 184] // slate-400
-const ROUTE_CASING: Rgb = [2, 6, 23] // slate-950: dark edge so the line reads on any heatmap
+// Colours tuned for the light basemap.
+const SELECTED_ROUTE: Rgb = [2, 132, 199] // sky-600
+const OTHER_ROUTE: Rgb = [100, 116, 139] // slate-500
+const ROUTE_CASING: Rgb = [255, 255, 255] // white edge so the line reads on any heatmap colour
+const HOVER: [number, number, number, number] = [15, 23, 42, 70]
 
 export interface CheckpointDatum {
   route: RouteOption
@@ -20,7 +23,13 @@ export interface EndpointDatum {
   kind: 'origin' | 'destination'
 }
 
-export function buildRouteLayers(plan: PlanResponse, selectedRouteId: string) {
+// `labelLayerId`: route lines are drawn just under the basemap's place labels so city
+// names stay readable. Checkpoints and endpoints stay on top for hovering and clicking.
+export function buildRouteLayers(
+  plan: PlanResponse,
+  selectedRouteId: string,
+  labelLayerId?: string,
+) {
   // Draw unselected routes first so the selected one is always on top.
   const routes = [...plan.routes].sort(
     (a, b) => Number(a.id === selectedRouteId) - Number(b.id === selectedRouteId),
@@ -38,8 +47,9 @@ export function buildRouteLayers(plan: PlanResponse, selectedRouteId: string) {
   ]
 
   return [
-    new PathLayer<RouteOption>({
+    new PathLayer<RouteOption, InterleavedProps>({
       id: 'route-casing',
+      beforeId: labelLayerId,
       data: routes,
       getPath: (route) => route.geometry,
       getColor: ROUTE_CASING,
@@ -49,14 +59,15 @@ export function buildRouteLayers(plan: PlanResponse, selectedRouteId: string) {
       jointRounded: true,
       updateTriggers: { getWidth: selectedRouteId },
     }),
-    new PathLayer<RouteOption>({
+    new PathLayer<RouteOption, InterleavedProps>({
       id: 'routes',
+      beforeId: labelLayerId,
       data: routes,
       pickable: true,
       autoHighlight: true,
-      highlightColor: [255, 255, 255, 60],
+      highlightColor: HOVER,
       getPath: (route) => route.geometry,
-      getColor: (route) => (isSelected(route) ? [...SELECTED_ROUTE, 255] : [...OTHER_ROUTE, 170]),
+      getColor: (route) => (isSelected(route) ? [...SELECTED_ROUTE, 255] : [...OTHER_ROUTE, 200]),
       getWidth: (route) => (isSelected(route) ? 6 : 3.5),
       widthUnits: 'pixels',
       capRounded: true,
@@ -68,9 +79,9 @@ export function buildRouteLayers(plan: PlanResponse, selectedRouteId: string) {
       data: checkpoints,
       pickable: true,
       autoHighlight: true,
-      highlightColor: [255, 255, 255, 120],
+      highlightColor: HOVER,
       getPosition: (d) => d.checkpoint.position,
-      getFillColor: (d) => [...RISK_RGB[d.checkpoint.risk], d.selected ? 255 : 150],
+      getFillColor: (d) => [...RISK_RGB[d.checkpoint.risk], d.selected ? 255 : 170],
       // Small enough that the selected route line still shows between dense checkpoints.
       getRadius: (d) => (d.selected ? 4.5 : 2.5),
       getLineColor: (d) => (d.selected ? [15, 23, 42, 255] : [15, 23, 42, 120]),
@@ -90,8 +101,9 @@ export function buildRouteLayers(plan: PlanResponse, selectedRouteId: string) {
       data: endpoints,
       pickable: true,
       getPosition: (d) => d.position,
+      // Origin: white with a dark ring; destination: dark with a white ring.
       getFillColor: (d) => (d.kind === 'origin' ? [255, 255, 255] : [15, 23, 42]),
-      getLineColor: [255, 255, 255],
+      getLineColor: (d) => (d.kind === 'origin' ? [15, 23, 42] : [255, 255, 255]),
       getRadius: 8,
       getLineWidth: 3,
       radiusUnits: 'pixels',
