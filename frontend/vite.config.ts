@@ -5,8 +5,6 @@ import { defineConfig } from 'vite'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // MapLibre starts its worker as an ES module worker.
-  worker: { format: 'es' },
   build: {
     // MapLibre GL and deck.gl are each ~1 MB minified (WebGL renderers); they are
     // lazy-loaded in their own chunk, so the default 500 kB warning doesn't apply.
