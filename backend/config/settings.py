@@ -100,7 +100,8 @@ CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
         "LOCATION": "truck-routing",
-        "TIMEOUT": 60 * 30,  # forecasts change slowly; 30 minutes is safe
+        "TIMEOUT": 60 * 30,  
+        "OPTIONS": {"MAX_ENTRIES": 10_000},
     }
 }
 
