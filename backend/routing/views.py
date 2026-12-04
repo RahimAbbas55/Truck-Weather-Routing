@@ -9,8 +9,15 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .serializers import PlanRequestSerializer, first_error, serialize_plan
+from .serializers import (
+    HeatmapRequestSerializer,
+    PlanRequestSerializer,
+    first_error,
+    serialize_heatmap,
+    serialize_plan,
+)
 from .services import here
+from .services.heatmap import build_heatmap
 from .services.here import HereError
 from .services.planner import plan_trip
 from .services.weather import WeatherError
@@ -63,3 +70,31 @@ class PlanView(APIView):
 
         logger.info("Planned trip in %.2fs", time.perf_counter() - started)
         return Response(serialize_plan(plan))
+    
+class HeatmapView(APIView):
+    """POST /api/heatmap -> corridor risk grid for every hour 0-48 after departure."""
+
+    def post(self, request):
+        serializer = HeatmapRequestSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                {"detail": first_error(serializer.errors), "errors": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        started = time.perf_counter()
+        data = serializer.validated_data
+        try:
+            heatmap = build_heatmap(
+                serializer.routes_latlng(), data["departure"], data["weight_lb"]
+            )
+        except WeatherError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+
+        logger.info(
+            "Built heatmap (%d cells x %d hours) in %.2fs",
+            len(heatmap.cells),
+            len(heatmap.risk),
+            time.perf_counter() - started,
+        )
+        return Response(serialize_heatmap(heatmap))
