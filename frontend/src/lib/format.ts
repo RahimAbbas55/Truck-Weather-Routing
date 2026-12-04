@@ -15,8 +15,10 @@ export function formatDuration(seconds: number): string {
   return hours ? `${hours} h ${String(minutes).padStart(2, '0')} min` : `${minutes} min`
 }
 
+// Whole miles, but one decimal under 10 so short risky stretches don't read as "0 mi".
 export function formatMiles(miles: number): string {
-  return `${numberFormat.format(Math.round(miles))} mi`
+  const rounded = miles < 10 ? Math.round(miles * 10) / 10 : Math.round(miles)
+  return `${numberFormat.format(rounded)} mi`
 }
 
 export function formatPounds(pounds: number): string {
