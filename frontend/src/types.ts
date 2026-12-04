@@ -58,6 +58,7 @@ export interface RouteOption {
   average_risk: number; // distance-weighted, 0 (Low) to 4 (No Travel)
   max_risk: RiskLevel;
   is_generated: boolean; // created via a detour waypoint because the provider returned < 3 routes
+  via: string[];
 }
 
 export interface PlanResponse {
