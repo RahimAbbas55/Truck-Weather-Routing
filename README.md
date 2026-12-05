@@ -3,21 +3,48 @@
 A React + Django web app that helps a truck driver choose the safest route based on
 **weather, load weight and travel time**. It generates three truck route options, samples the
 forecast at each checkpoint for the truck's estimated arrival time, classifies risk using
-load-aware rules, and recommends the best route.
+load-aware rules, recommends the best route, and shows a 0–48 hour weather-risk heatmap along
+the trip corridor.
+
+**Live demo:** https://truck-weather-routing-production-6771d7e2.up.railway.app
 
 > Built for the Spotter AI Full Stack Developer assessment.
+
+![Three ranked truck routes from Dallas to Atlanta with risk-coloured checkpoints](docs/screenshots/route-planning.jpg)
+
+![Forecast slider at +38 h: High, Severe and No Travel cells south of the route, truck marker at the destination](docs/screenshots/heatmap-slider.jpg)
+
+## Features
+
+- **Trip input:** origin and destination with address autocomplete (contiguous US), departure
+  date/time, load weight, and checkpoint spacing of 10, 25 or 50 miles.
+- **Three truck routes** from HERE's truck routing, using the load's gross weight. If HERE returns
+  fewer than three, extra routes are generated through detour waypoints and labelled as such.
+- **Weather at the right time:** each checkpoint's forecast is read at the truck's estimated
+  arrival there, not at departure.
+- **Risk rules** from the brief, including the load-weight wind rules, at every checkpoint.
+- **Recommendation** with a one-sentence reason naming the deciding criterion, plus warnings
+  when even the best route crosses Severe or No Travel conditions.
+- **Map:** all three routes (click a route, a checkpoint or a card to select it), risk-coloured
+  checkpoints with tooltips (arrival time, wind, gusts, rain, snow, and why the level was set).
+- **Route cards:** highways, distance, drive time, arrival, and a stacked bar of miles at each
+  risk level.
+- **Heatmap with a 0–48 h forecast slider:** risk on a grid along the corridor for every hour
+  after departure, a play button, cell tooltips, and a truck marker showing where the truck is
+  on the selected route at that hour.
 
 ## Tech stack
 
 | Layer     | Technology |
 |-----------|------------|
-| Frontend  | React 19, TypeScript, Vite, Tailwind CSS, MapLibre GL, deck.gl |
-| Backend   | Python 3.12, Django 6, Django REST Framework |
+| Frontend  | React 19, TypeScript, Vite, Tailwind CSS 4, MapLibre GL 5 (react-map-gl), deck.gl 9 |
+| Backend   | Python 3.12, Django 6, Django REST Framework, Gunicorn, WhiteNoise |
 | Routing   | HERE Routing API v8 (truck mode, load-aware) |
 | Geocoding | HERE Geocoding & Search (Autosuggest) |
 | Weather   | Open-Meteo hourly forecast (no key required) |
-| Basemap   | CARTO GL styles |
-| Quality   | pytest, pytest-django, ruff (lint + format) |
+| Basemap   | OpenFreeMap "Positron" vector tiles (no key required) |
+| Quality   | pytest, ruff (lint + format), ESLint, Prettier, TypeScript strict build |
+| Hosting   | Docker on Railway: one service serves the app and the API |
 
 ## How it works
 
@@ -46,8 +73,8 @@ POST /api/heatmap   (called right after the plan, with its route lines)
 ```
 
 All third-party calls happen on the server, so the HERE API key is never exposed to the browser.
-The browser receives all 49 heatmap hours at once, so the forecast slider only switches which
-hour is drawn: it never waits on the network.
+The browser receives all 49 heatmap hours at once, so the forecast slider only re-colours cells
+already in memory: it never waits on the network.
 
 ## Project structure
 
@@ -59,7 +86,7 @@ backend/
       geo.py               Distance, interpolation, bearings, line simplification
       here.py              HERE client: autosuggest, geocoding, truck routes + detour fallback
       checkpoints.py       Checkpoints every N road miles with span-based ETAs
-      weather.py           Batched, cached Open-Meteo client within free-tier limits
+      weather.py           Batched, cached, retrying Open-Meteo client within free-tier limits
       risk.py              Risk table + load rules (single checkpoint)
       ranking.py           Route summary, ranking, recommendation reason, warnings
       planner.py           Orchestrates the full plan pipeline
@@ -68,7 +95,16 @@ backend/
     views.py               API endpoints
     tests/                 pytest suite (offline: HERE and Open-Meteo are faked)
 frontend/
-  src/types.ts             Typed API contract shared with the backend
+  src/
+    types.ts               Typed API contract shared with the backend
+    api.ts                 Typed API client with error and cancellation handling
+    hooks/                 usePlan, useHeatmap, useDebouncedValue
+    components/            TripForm, PlaceInput, RouteList, RouteCard, RiskBar,
+                           MapView, ForecastSlider, RiskLegend, DeckOverlay
+    map/                   deck.gl layers (routes, checkpoints, heatmap, truck) + tooltips
+    lib/                   Risk colours, formatting, truck position along a route
+Dockerfile                 Builds the React app, then runs it with Django under Gunicorn
+railway.json               Railway build + health-check configuration
 ```
 
 ## Risk model
@@ -183,12 +219,32 @@ for invalid input and **502** when HERE or Open-Meteo fails. Full types: `fronte
 
 ## Performance
 
+### Map and heatmap (frontend)
+
+- **The slider never touches the network.** All 49 hours arrive with the heatmap; moving the
+  slider re-colours ~250 cells already on the GPU (only the colour buffer is updated, with a
+  250 ms fade). Sweeping all 49 hours measured **~57 fps** (17.5 ms/frame, p95 26 ms) even on
+  the development build.
+- **Layers rebuild only when their inputs change.** Routes and checkpoints depend on the plan
+  and selected route; the slider only touches the heatmap colours and the truck marker.
+- **One WebGL context.** deck.gl renders *interleaved* inside MapLibre, so the heatmap and route
+  lines sit under the basemap's place labels (names stay readable) without a second canvas.
+- **Fast basemap tiles.** OpenFreeMap tiles load in ~55–100 ms here; the first basemap tried
+  (CARTO vector tiles) took 5–8 s per tile, which made panning to new areas feel slow.
+- **Small first load.** The map libraries (MapLibre + deck.gl) are lazy-loaded in their own
+  chunk: the form is usable after ~74 KB of gzipped JS while the map downloads in parallel.
+- **Small payloads.** Route lines are simplified with Ramer–Douglas–Peucker
+  (~7,700 → ~280 points for Denver → Chicago) with no visible difference, and API responses are
+  gzipped (plan 51 KB → 12 KB, heatmap 176 KB → 22 KB).
+
+### Weather and routing (backend)
+
 - **One batched weather lookup per request.** Points are snapped to a forecast grid and
-  deduplicated, then fetched up to 100 locations per request, in parallel.
+  deduplicated, then fetched 50 locations per request, up to 6 requests in parallel.
 - **Stays within Open-Meteo's free tier.** The free tier counts every location as one call
   (600/minute, 10,000/day), so each lookup is capped at 300 locations by coarsening the grid
-  on very long trips (0.1° → 0.2° → 0.25° → 0.5°). A plan plus its heatmap therefore never
-  exceeds the per-minute limit. Measured on real routes:
+  on very long trips (0.1° → 0.2° → 0.25° → 0.5°). A plan plus its heatmap never exceeds the
+  per-minute limit. Measured on real routes:
 
   | Trip | Plan (25 mi checkpoints) | Plan (10 mi) | Heatmap cells |
   |------|-------------------------|--------------|---------------|
@@ -196,13 +252,14 @@ for invalid input and **502** when HERE or Open-Meteo fails. Full types: `fronte
   | Denver → Chicago | 125 | 273 | 245 (0.5°) |
   | Los Angeles → New York | 285 | 253 | 195 (0.8°) |
 
+- **Resilient to slow responses.** Open-Meteo normally answers in 0.4–1.6 s but occasionally
+  stalls; requests time out after 10 s and are retried once (timeouts and 5xx only, never rate
+  limits).
 - **Caching.** Forecasts (30 min), HERE routes (15 min, keyed by trip, departure hour and load)
-  and autosuggest results (24 h). Re-planning the same trip with a different checkpoint
-  interval skips HERE entirely (~4 s → ~1.4 s).
-- **Gzip.** API responses are compressed: Denver → Chicago plan 51 KB → 12 KB, heatmap
-  176 KB → 22 KB.
-- **Small map payloads.** Route lines are simplified with Ramer–Douglas–Peucker
-  (~7,700 → ~280 points for Denver → Chicago) with no visible difference.
+  and autosuggest results (24 h). Re-planning the same trip with a different checkpoint interval
+  skips HERE entirely (~4 s → ~1.4 s).
+- **Honest loading states.** HERE's first request for a new trip occasionally takes 20–30 s on
+  its side; after 6 s the UI says so instead of leaving the user guessing.
 
 ## Assumptions
 
@@ -237,33 +294,82 @@ for invalid input and **502** when HERE or Open-Meteo fails. Full types: `fronte
   conditions from departure to 48 hours later: the window the truck is actually on the road.
 - **Heatmap corridor:** cells within 40 miles of any route. Each cell shows the forecast at
   its centre; the same risk rules and load weight as the checkpoints apply.
+- **Truck marker:** the truck's position at a slider hour is interpolated between checkpoint
+  ETAs on the selected route.
 
 ## Running locally
 
-### Backend
+Requirements: Python 3.12+, Node 20.19+ (or 22.12+), and a free HERE API key
+([platform.here.com](https://platform.here.com)). Open-Meteo and OpenFreeMap need no key.
+
+### Backend (terminal 1)
 
 ```bash
 cd backend
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env   # then add your HERE_API_KEY
+cp .env.example .env   # then set HERE_API_KEY (DEBUG=True for local development)
 python manage.py runserver
 ```
+
+### Frontend (terminal 2)
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open http://localhost:5173. Vite forwards `/api/*` to Django on port 8000, so the app calls
+the same paths in development and production.
 
 ### Tests and code quality
 
 ```bash
 cd backend
-pytest                              # 118 tests, fully offline
+pytest                              # 121 tests, fully offline (HERE and Open-Meteo faked)
 ruff check . && ruff format --check .
+
+cd ../frontend
+npm run lint && npm run format:check && npm run build   # ESLint, Prettier, TypeScript build
 ```
 
-## Progress
+## Deployment
 
-- [x] Risk classification and load rules
-- [x] Route ranking and recommendation reason
-- [x] Routing, checkpoints and weather sampling
-- [x] Plan and autosuggest API
-- [x] Corridor heatmap API (0–48 h)
-- [ ] Frontend map, route cards and heatmap slider
-- [ ] Deployment
+The app ships as **one Docker image** (`Dockerfile`):
+
+1. **Stage 1 (Node 22):** `npm ci && npm run build` produces the React app.
+2. **Stage 2 (Python 3.12):** installs the backend, copies the built app, pre-compresses it and
+   runs `collectstatic`. Gunicorn serves Django; WhiteNoise serves the React app at `/` and its
+   hashed assets with a one-year immutable cache. App and API share one origin, so there is no
+   CORS configuration.
+
+Gunicorn runs **one worker with 8 threads**: requests mostly wait on HERE and Open-Meteo, and a
+single process keeps one in-memory cache, so the heatmap reuses the forecasts the plan just
+fetched.
+
+### Railway
+
+`railway.json` tells Railway to build the Dockerfile and health-check `/api/health`. Set these
+variables on the service:
+
+| Variable | Value |
+|----------|-------|
+| `HERE_API_KEY` | HERE REST API key |
+| `DJANGO_SECRET_KEY` | a long random string (`python3 -c "import secrets; print(secrets.token_urlsafe(50))"`) |
+| `DEBUG` | `False` |
+| `PORT` | `8000` (the port the generated domain targets) |
+| `ALLOWED_HOSTS` | optional extra host names, comma-separated |
+
+Railway's generated domain (`RAILWAY_PUBLIC_DOMAIN`) and its health checker are trusted
+automatically. With `DEBUG=False`, Django refuses to start without a real `DJANGO_SECRET_KEY`.
+
+## Known limitations
+
+- **Free-tier quotas:** Open-Meteo allows 10,000 forecast locations per day per IP; one long
+  plan plus its heatmap uses up to ~550. Heavy use in one day could hit the limit (the UI shows
+  a clear error).
+- **In-memory cache:** caches reset on redeploy and aren't shared across instances. A second
+  instance would need Redis.
+- **HERE cold starts:** the first request for a new trip is occasionally slow on HERE's side;
+  repeats within 15 minutes are served from the cache.
